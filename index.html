@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Gesture Keyboard</title>
+  <style>
+    :root {
+      --bg-color: #000;
+      --key-bg: #333;
+      --key-color: white;
+      --highlight: cyan;
+    }
+
+    body.light {
+      --bg-color: #fff;
+      --key-bg: #ddd;
+      --key-color: black;
+      --highlight: blue;
+    }
+
+    body {
+      margin: 0;
+      overflow: hidden;
+      background: var(--bg-color);
+      font-family: Arial, sans-serif;
+    }
+
+    #video, #canvas {
+      position: absolute;
+      top: 0;
+      left: 0;
+    }
+
+    #keyboard {
+  position: absolute;
+  bottom: 180px; /* ⬅️ Changed from 80px to 180px */
+  left: 50%;
+  transform: translateX(-50%);
+  display: grid;
+  grid-template-columns: repeat(14, 55px);
+  gap: 10px;
+}
+
+    .key {
+      width: 55px;
+      height: 55px;
+      background-color: var(--key-bg);
+      color: var(--key-color);
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      border-radius: 8px;
+      font-size: 20px;
+    }
+
+    .wide {
+      grid-column: span 2;
+      width: 110px;
+    }
+
+    #display {
+      position: absolute;
+      top: 20px;
+      left: 50%;
+      transform: translateX(-50%);
+      color: var(--highlight);
+      font-size: 24px;
+      background: rgba(0,0,0,0.5);
+      padding: 10px 20px;
+      border-radius: 10px;
+    }
+
+    #theme-toggle {
+      position: absolute;
+      top: 20px;
+      right: 20px;
+      font-size: 16px;
+      padding: 8px 12px;
+      background-color: var(--key-bg);
+      color: var(--key-color);
+      border: none;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <video id="video" width="1280" height="720" autoplay muted></video>
+  <canvas id="canvas" width="1280" height="720"></canvas>
+  <div id="display">Typed: </div>
+  <button id="theme-toggle">Light Mode</button>
+  <div id="keyboard"></div>
+
+  <!-- MediaPipe Scripts -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+
+  <script>
+    const videoElement = document.getElementById('video');
+    const canvasElement = document.getElementById('canvas');
+    const canvasCtx = canvasElement.getContext('2d');
+    const displayElement = document.getElementById('display');
+    const keyboardElement = document.getElementById('keyboard');
+    const themeToggle = document.getElementById('theme-toggle');
+
+    let typedText = '';
+    let lastPressed = '';
+    let lastTime = 0;
+    const holdDelay = 500;
+
+    const speak = (text) => {
+      const utter = new SpeechSynthesisUtterance(text);
+      utter.rate = 1.1;
+      utter.pitch = 1.2;
+      speechSynthesis.speak(utter);
+    };
+
+    // Extended keyboard layout
+    const characters = ['1','2','3','4','5','6','7','8','9','0','@','#','!','&',
+                        'Q','W','E','R','T','Y','U','I','O','P',
+                        'A','S','D','F','G','H','J','K','L','-',
+                        'Z','X','C','V','B','N','M',',','.','^',
+                        'Backspace','Enter'];
+
+    const keys = characters.map((char) => {
+      const keyElement = document.createElement('div');
+      keyElement.className = 'key';
+      keyElement.innerText = char;
+      if (char === 'Enter' || char === 'Backspace') keyElement.classList.add('wide');
+      keyboardElement.appendChild(keyElement);
+
+      return {
+        char: char,
+        element: keyElement,
+        x: 0,
+        y: 0,
+        width: (char === 'Enter' || char === 'Backspace') ? 110 : 55,
+        height: 55
+      };
+    });
+
+    function updateKeyPositions() {
+      keys.forEach((key) => {
+        const rect = key.element.getBoundingClientRect();
+        key.x = rect.left + rect.width / 2;
+        key.y = rect.top + rect.height / 2;
+      });
+    }
+
+    updateKeyPositions();
+    window.addEventListener('resize', updateKeyPositions);
+
+    const hands = new Hands({
+      locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`,
+    });
+
+    hands.setOptions({
+      maxNumHands: 1,
+      modelComplexity: 1,
+      minDetectionConfidence: 0.7,
+      minTrackingConfidence: 0.7,
+    });
+
+    hands.onResults((results) => {
+      canvasCtx.save();
+      canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+      canvasCtx.drawImage(results.image, 0, 0, canvasElement.width, canvasElement.height);
+
+      if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+        const landmarks = results.multiHandLandmarks[0];
+
+        drawConnectors(canvasCtx, landmarks, HAND_CONNECTIONS, { color: 'lime', lineWidth: 2 });
+        drawLandmarks(canvasCtx, landmarks, { color: 'red', lineWidth: 1 });
+
+        const ix = landmarks[8].x * canvasElement.width;
+        const iy = landmarks[8].y * canvasElement.height;
+        const tx = landmarks[4].x * canvasElement.width;
+        const ty = landmarks[4].y * canvasElement.height;
+
+        // Bounding box
+        canvasCtx.strokeStyle = 'cyan';
+        canvasCtx.strokeRect(ix - 25, iy - 25, 50, 50);
+
+        const dist = Math.hypot(ix - tx, iy - ty);
+
+        if (dist < 50 && Date.now() - lastTime > holdDelay) {
+          updateKeyPositions();
+          let closest = null, minDist = Infinity;
+
+          keys.forEach((key) => {
+            const d = Math.hypot(key.x - ix, key.y - iy);
+            if (d < minDist) {
+              closest = key;
+              minDist = d;
+            }
+          });
+
+          if (closest && closest.char !== lastPressed) {
+            lastPressed = closest.char;
+            lastTime = Date.now();
+
+            if (closest.char === 'Enter') {
+              if (typedText.trim() !== '') {
+                speak(`Searching Google for ${typedText}`);
+                window.open(`https://www.google.com/search?q=${encodeURIComponent(typedText.trim())}`, '_blank');
+                typedText = '';
+              }
+            } else if (closest.char === 'Backspace') {
+              typedText = typedText.slice(0, -1);
+              speak("Backspace");
+            } else {
+              typedText += closest.char;
+              speak(closest.char);
+            }
+
+            displayElement.innerText = 'Typed: ' + typedText;
+          }
+        }
+      }
+
+      canvasCtx.restore();
+    });
+
+    const camera = new Camera(videoElement, {
+      onFrame: async () => await hands.send({ image: videoElement }),
+      width: 1280,
+      height: 720,
+    });
+
+    camera.start();
+
+    // Theme toggle
+    themeToggle.addEventListener('click', () => {
+      document.body.classList.toggle('light');
+      themeToggle.innerText = document.body.classList.contains('light') ? 'Dark Mode' : 'Light Mode';
+    });
+  </script>
+</body>
+</html>
